@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>網印預覽台</title>
+<meta name="claude:search" content="上傳圖稿就能預覽 3D 列印網版模板與衣服印刷成品的工具。可選尺碼、上傳衣服版型（平拍照片、SVG、DXF 裁片），依胸寬調整圖案大小，自動分色並檢查太細的線條；照片和漸層可以用線條粗細或網點大小表現明暗。最後輸出每一色的 STL 模板檔與規格單，圖片只在瀏覽器裡處理。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<style>
+:root {
+  --bg: #eef1ef; --panel: #ffffff; --ink: #17211f; --muted: #57645f; --line: #d3dbd7; --soft: #e6ecea;
+  --accent: #1e6f6c; --accent-ink: #ffffff; --accent-soft: #d9ebe8;
+  --warn: #9a5b00; --warn-soft: #fbeecf; --bad: #b8322a; --bad-soft: #fbe2df; --ok: #1f7a4a;
+  --stage: #dde4e1; --shadow: 0 1px 2px rgba(20, 40, 36, .08), 0 6px 18px rgba(20, 40, 36, .06);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111615; --panel: #192120; --ink: #e6eeeb; --muted: #9daaa6; --line: #2c3735; --soft: #222c2a;
+    --accent: #5cbab2; --accent-ink: #05211f; --accent-soft: #1d3a38;
+    --warn: #e6ab45; --warn-soft: #3a2d12; --bad: #f0776d; --bad-soft: #3d1d1a; --ok: #6fcf97;
+    --stage: #0d1211; --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111615; --panel: #192120; --ink: #e6eeeb; --muted: #9daaa6; --line: #2c3735; --soft: #222c2a;
+  --accent: #5cbab2; --accent-ink: #05211f; --accent-soft: #1d3a38;
+  --warn: #e6ab45; --warn-soft: #3a2d12; --bad: #f0776d; --bad-soft: #3d1d1a; --ok: #6fcf97;
+  --stage: #0d1211; --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 "Noto Sans TC", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+h1, h2, h3, p { margin: 0; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.num { font-family: "Barlow Condensed", "Noto Sans TC", sans-serif; font-weight: 600; letter-spacing: .01em; font-variant-numeric: tabular-nums; }
+[hidden] { display: none !important; }
+
+.bar { height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.bar h1 { font-size: 17px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
+.bar .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+.bar .gap { flex: 1; }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; min-height: 36px; }
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 500; }
+.btn.small { padding: 3px 9px; min-height: 30px; font-size: 13px; }
+.btn[disabled] { opacity: .5; cursor: default; }
+
+.app { display: grid; grid-template-columns: 420px minmax(0, 1fr); height: calc(100% - 52px); }
+.panel { grid-column: 1; grid-row: 1; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.stage { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--stage); }
+
+.steps { display: flex; padding: 10px 8px 0; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+.steps button { flex: 1 0 auto; justify-content: center; border: 0; background: none; padding: 6px 5px 9px; cursor: pointer; color: var(--muted); white-space: nowrap; border-bottom: 3px solid transparent; display: flex; align-items: center; gap: 4px; font-size: 13.5px; }
+.steps button i { font-style: normal; width: 18px; height: 18px; border-radius: 50%; background: var(--soft); display: inline-grid; place-items: center; font-size: 11.5px; }
+.steps button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 500; }
+.steps button[aria-selected="true"] i { background: var(--accent); color: var(--accent-ink); }
+.steps button .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }
+.steps button .dot.warn { background: var(--warn); }
+.body { flex: 1; overflow-y: auto; padding: 16px; min-height: 0; }
+.step h2 { font-size: 17px; margin-bottom: 4px; }
+.step > p.lead { color: var(--muted); font-size: 13.5px; margin-bottom: 14px; }
+.field { margin-bottom: 14px; }
+.field > label, .field > .lbl { display: block; font-size: 13px; color: var(--muted); margin-bottom: 5px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.row.tight { gap: 6px; }
+input[type="number"], input[type="text"], select { border: 1px solid var(--line); background: var(--panel); border-radius: 7px; padding: 5px 8px; min-height: 34px; }
+input[type="number"] { width: 84px; }
+input[type="range"] { flex: 1; min-width: 120px; accent-color: var(--accent); }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width: 16px; height: 16px; }
+input[type="color"] { width: 38px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 7px; background: none; cursor: pointer; }
+.check { display: flex; align-items: center; gap: 7px; font-size: 14px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: none; padding: 5px 12px; cursor: pointer; min-height: 34px; border-left: 1px solid var(--line); }
+.seg button:first-child { border-left: 0; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.note { font-size: 13px; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; background: var(--soft); }
+.note.warn { background: var(--warn-soft); color: var(--warn); }
+.note.bad { background: var(--bad-soft); color: var(--bad); }
+.note b { font-weight: 700; }
+.hint { font-size: 12.5px; color: var(--muted); }
+.drop { border: 1.5px dashed var(--line); border-radius: 12px; padding: 14px; display: flex; gap: 12px; align-items: center; cursor: pointer; }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop canvas, .drop img { width: 92px; height: 92px; object-fit: contain; border-radius: 8px; background: repeating-conic-gradient(var(--soft) 0 25%, transparent 0 50%) 0 0 / 14px 14px; flex: none; }
+.drop .t { font-weight: 500; }
+.swatches { display: flex; gap: 7px; flex-wrap: wrap; }
+.swatches button { width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
+.swatches button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--panel) inset; }
+.sizes { display: flex; gap: 6px; flex-wrap: wrap; }
+.sizes button { border: 1px solid var(--line); background: none; border-radius: 8px; padding: 4px 10px; cursor: pointer; min-height: 34px; display: flex; gap: 6px; align-items: baseline; }
+.sizes button small { color: var(--muted); font-size: 11px; }
+.sizes button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+details { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 14px; }
+details > summary { padding: 9px 12px; cursor: pointer; font-weight: 500; }
+details > .in { padding: 4px 12px 12px; }
+table.grid { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.grid th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px 3px; white-space: nowrap; }
+table.grid td { padding: 3px; }
+table.grid input[type="number"] { width: 46px; min-height: 30px; padding: 3px 4px; appearance: textfield; -moz-appearance: textfield; }
+table.grid input[type="number"]::-webkit-inner-spin-button { display: none; }
+table.grid input[type="text"] { width: 54px; min-height: 30px; padding: 3px 4px; }
+table.grid select { min-height: 30px; padding: 3px 2px; }
+.scroll-x { overflow-x: auto; }
+.place { border: 1px solid var(--line); border-radius: 12px; background: var(--stage); touch-action: none; display: block; width: 100%; height: auto; max-height: 46vh; }
+.colors { display: grid; gap: 8px; }
+.color { display: grid; grid-template-columns: 26px auto 38px 1fr; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 7px 9px; }
+.color .src { width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--line); }
+.color select { min-width: 0; width: 100%; }
+.color.off { opacity: .55; }
+.color.tone { grid-template-columns: 26px auto 38px 1fr auto; }
+.tone { display: grid; gap: 8px; margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.tone .row { flex-wrap: nowrap; }
+.tone .k { flex: 0 0 4.6em; font-size: 13px; color: var(--muted); }
+.tone .v { flex: 0 0 4.4em; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
+.tone input[type="range"] { min-width: 0; }
+.order { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.order span { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px 1px 4px; }
+.order span i { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line); }
+.order b { color: var(--muted); font-weight: 400; }
+.maskview { width: 100%; border: 1px solid var(--line); border-radius: 12px; background: #fff; display: block; }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin: 6px 0 12px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; }
+.sum { width: 100%; border-collapse: collapse; font-size: 13.5px; margin-bottom: 12px; }
+.sum th, .sum td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.sum th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+ol.howto { padding-left: 20px; margin: 0 0 12px; font-size: 13.5px; }
+ol.howto li { margin-bottom: 4px; }
+.pieces { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.pieces button { border: 1px solid var(--line); border-radius: 10px; background: none; padding: 6px; cursor: pointer; font-size: 12px; text-align: center; }
+.pieces button svg { width: 100%; height: 70px; display: block; }
+.pieces button[data-role="front"] { border-color: var(--accent); background: var(--accent-soft); }
+.pieces button[data-role="back"] { border-color: var(--warn); background: var(--warn-soft); }
+.foot { display: flex; justify-content: space-between; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); }
+
+.tabs { display: flex; gap: 2px; padding: 8px 12px 0; overflow-x: auto; scrollbar-width: none; }
+.tabs button { border: 0; background: none; padding: 7px 14px; cursor: pointer; color: var(--muted); border-radius: 9px 9px 0 0; white-space: nowrap; }
+.tabs button[aria-selected="true"] { background: var(--panel); color: var(--ink); font-weight: 500; }
+.view { position: relative; flex: 1; min-height: 0; }
+.view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.chips { position: absolute; left: 12px; top: 10px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; max-width: calc(100% - 24px); }
+.chip { background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; font-size: 12.5px; white-space: nowrap; }
+.chip.warn { color: var(--warn); border-color: var(--warn); }
+.chip.bad { color: var(--bad); border-color: var(--bad); }
+.chip .num { font-size: 15px; }
+.busy { position: absolute; right: 12px; top: 10px; background: var(--accent); color: var(--accent-ink); border-radius: 999px; padding: 1px 11px; font-size: 12.5px; }
+.nogl { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--muted); }
+.viewtools { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 6px; }
+.dock { background: var(--panel); border-top: 1px solid var(--line); padding: 8px 12px; display: grid; gap: 8px; }
+.timeline { display: flex; align-items: center; gap: 10px; }
+.timeline .label { min-width: 9em; font-size: 13.5px; }
+.strip { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
+.strip button { flex: none; border: 1px solid var(--line); background: none; border-radius: 10px; padding: 5px 8px 5px 5px; cursor: pointer; display: flex; gap: 8px; align-items: center; text-align: left; font-size: 12.5px; line-height: 1.35; }
+.strip button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.strip canvas { width: 44px; height: 44px; border-radius: 6px; background: var(--soft); }
+.strip .w { color: var(--warn); }
+.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 10px; font-size: 14px; max-width: calc(100vw - 32px); z-index: 20; box-shadow: var(--shadow); }
+
+@media (max-width: 880px) {
+  html, body { height: auto; }
+  .bar .tag { display: none; }
+  .app { display: block; height: auto; }
+  .stage { position: sticky; top: 0; z-index: 5; height: 52vh; min-height: 300px; border-bottom: 1px solid var(--line); }
+  .panel { border-right: 0; }
+  .body { overflow: visible; }
+  .foot { position: sticky; bottom: 0; background: var(--panel); }
+  .timeline .label { min-width: 6.5em; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<header class="bar">
+  <h1>網印預覽台</h1>
+  <span class="tag">3D 列印模板・不用感光乳劑</span>
+  <span class="gap"></span>
+  <button class="btn small" id="btn-theme" type="button" aria-label="切換深淺色">深色</button>
+  <button class="btn primary" id="btn-export" type="button">下載模板檔</button>
+</header>
+
+<main class="app">
+  <section class="stage" aria-label="3D 預覽">
+    <div class="tabs" role="tablist" aria-label="預覽內容">
+      <button role="tab" id="tab-garment" data-view="garment" aria-selected="true" type="button">衣服成品</button>
+      <button role="tab" id="tab-plates" data-view="plates" aria-selected="false" type="button">網版</button>
+      <button role="tab" id="tab-printer" data-view="printer" aria-selected="false" type="button">列印模板</button>
+      <button role="tab" id="tab-press" data-view="press" aria-selected="false" type="button">上機印刷</button>
+    </div>
+    <div class="view">
+      <canvas id="stage" aria-label="可用滑鼠或手指旋轉的 3D 畫面"></canvas>
+      <div class="nogl" id="nogl" hidden>這個裝置沒辦法顯示 3D 畫面。左邊的設定、檢查與下載功能仍然可以使用。</div>
+      <div class="chips" id="chips"></div>
+      <div class="busy" id="busy" hidden>計算中</div>
+      <div class="viewtools">
+        <button class="btn small" id="btn-side" type="button">看背面</button>
+        <button class="btn small" id="btn-cam" type="button">回到建議視角</button>
+      </div>
+    </div>
+    <div class="dock">
+      <div class="timeline" id="timeline" hidden>
+        <button class="btn small" id="btn-play" type="button">播放</button>
+        <span class="label" id="tl-label"></span>
+        <input type="range" id="tl-seek" min="0" max="1000" value="0" aria-label="播放進度">
+      </div>
+      <div class="timeline" id="explode" hidden>
+        <span class="label">拆開看層次</span>
+        <input type="range" id="explode-range" min="0" max="100" value="0" aria-label="拆開層次">
+      </div>
+      <div class="strip" id="strip" aria-label="這一組的網版"></div>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <nav class="steps" role="tablist" aria-label="步驟">
+      <button role="tab" id="st-art" data-step="art" aria-selected="true" type="button"><i>1</i>圖稿</button>
+      <button role="tab" id="st-garment" data-step="garment" aria-selected="false" type="button"><i>2</i>衣服</button>
+      <button role="tab" id="st-place" data-step="place" aria-selected="false" type="button"><i>3</i>尺寸</button>
+      <button role="tab" id="st-colors" data-step="colors" aria-selected="false" type="button"><i>4</i>分色</button>
+      <button role="tab" id="st-check" data-step="check" aria-selected="false" type="button"><i>5</i>檢查</button>
+      <button role="tab" id="st-out" data-step="out" aria-selected="false" type="button"><i>6</i>輸出</button>
+    </nav>
+    <div class="body">
+
+      <section class="step" id="step-art">
+        <h2>上傳圖稿</h2>
+        <p class="lead">實色的標誌、文字、插畫可以直接分色；照片和有漸層的圖可以用線條或網點表現明暗。圖片只在你的瀏覽器裡處理，不會上傳到任何地方。</p>
+        <label class="drop" id="drop-art" for="file-art">
+          <canvas id="art-thumb" width="184" height="184"></canvas>
+          <span><span class="t" id="art-name">範例圖稿</span><br><span class="hint" id="art-info"></span><br><span class="hint">點這裡選檔，或把圖片拖進來（PNG、JPG、WebP、SVG）</span></span>
+        </label>
+        <input type="file" id="file-art" accept="image/png,image/jpeg,image/webp,image/svg+xml,.png,.jpg,.jpeg,.webp,.svg" hidden>
+        <div id="art-notes" style="margin-top:12px"></div>
+        <div class="field">
+          <span class="lbl">背景</span>
+          <label class="check"><input type="checkbox" id="bg-on" checked>自動去掉背景色</label>
+          <div class="row" style="margin-top:6px">
+            <label class="hint" for="bg-tol">容許色差</label>
+            <input type="range" id="bg-tol" min="4" max="40" value="14">
+          </div>
+          <label class="check" style="margin-top:6px"><input type="checkbox" id="bg-inner">圖案裡面和背景同色的地方也去掉</label>
+        </div>
+        <div class="row"><button class="btn small" id="btn-sample" type="button">換回範例圖稿</button><button class="btn small" id="btn-sample-tone" type="button">試試明暗範例</button></div>
+      </section>
+
+      <section class="step" id="step-garment" hidden>
+        <h2>衣服與版型</h2>
+        <p class="lead">選一個版型和要預覽的尺碼。沒有合適的版型，可以上傳自己的。</p>
+        <div class="field">
+          <label for="tpl">版型</label>
+          <div class="row tight">
+            <select id="tpl" style="flex:1;min-width:0"></select>
+            <button class="btn small" id="btn-tpl-del" type="button" hidden>刪除</button>
+          </div>
+        </div>
+        <details id="tpl-up">
+          <summary>上傳衣服版型</summary>
+          <div class="in">
+            <p class="hint" style="margin-bottom:8px">可以用衣服平拍的照片（素色背景）、SVG 輪廓，或打版軟體匯出的 DXF／SVG 裁片。</p>
+            <input type="file" id="file-tpl" accept=".jpg,.jpeg,.png,.webp,.svg,.dxf,image/png,image/jpeg,image/webp,image/svg+xml" aria-label="選擇版型檔案">
+            <div id="tpl-edit" hidden style="margin-top:12px">
+              <div id="tpl-notes"></div>
+              <div class="field" id="tpl-photo-tools" hidden>
+                <div class="row"><label class="hint" for="tpl-tol">背景容許色差</label><input type="range" id="tpl-tol" min="6" max="60" value="18"></div>
+              </div>
+              <div class="field" id="tpl-piece-tools" hidden>
+                <span class="lbl">裁片：點一下設為前片，再點一下設為後片，第三下取消</span>
+                <div class="pieces" id="tpl-pieces"></div>
+                <div class="row" style="margin-top:8px" id="tpl-unit-row">
+                  <label class="hint" for="tpl-unit">檔案單位</label>
+                  <select id="tpl-unit"><option value="auto">自動判斷</option><option value="mm">公釐</option><option value="cm">公分</option><option value="in">英吋</option></select>
+                </div>
+              </div>
+              <div class="field">
+                <span class="lbl">方向（領口朝上才正確）</span>
+                <div class="row tight">
+                  <button class="btn small" id="tpl-rot" type="button">轉 90°</button>
+                  <button class="btn small" id="tpl-flip" type="button">上下顛倒</button>
+                  <label class="check"><input type="checkbox" id="tpl-mirror">這是對摺的半片，展開成整片</label>
+                </div>
+              </div>
+              <svg class="place" id="tpl-svg" viewBox="0 0 100 100" role="img" aria-label="版型輪廓與胸線"></svg>
+              <p class="hint" style="margin:6px 0 10px">綠色橫線是胸線（腋下往下約 2.5 公分）。位置不對可以直接拖。</p>
+              <div class="field">
+                <span class="lbl">這個版型是</span>
+                <div class="seg" id="tpl-kind"><button type="button" data-v="garment" aria-pressed="true">整件衣服</button><button type="button" data-v="piece" aria-pressed="false">單片裁片</button></div>
+              </div>
+              <div class="row" style="margin-bottom:10px">
+                <label class="hint" for="tpl-base">對應尺碼</label><select id="tpl-base"></select>
+                <label class="hint" for="tpl-chest">胸寬</label><input type="number" id="tpl-chest" min="15" max="120" step="0.5"><span class="hint">公分</span>
+              </div>
+              <div class="row" style="margin-bottom:10px">
+                <label class="hint" for="tpl-name">名稱</label><input type="text" id="tpl-name" maxlength="30" style="flex:1;min-width:0">
+              </div>
+              <div class="row"><button class="btn primary" id="tpl-save" type="button">存成版型</button><button class="btn" id="tpl-cancel" type="button">取消</button></div>
+            </div>
+          </div>
+        </details>
+        <div class="field">
+          <span class="lbl">預覽尺碼（括號內是胸寬，公分）</span>
+          <div class="sizes" id="sizes"></div>
+        </div>
+        <div class="field" id="fabric-field">
+          <span class="lbl">布色</span>
+          <div class="row">
+            <div class="swatches" id="fabrics"></div>
+            <input type="color" id="fabric-custom" aria-label="自訂布色">
+          </div>
+          <label class="check" id="use-photo-row" style="margin-top:8px" hidden><input type="checkbox" id="use-photo" checked>用上傳的照片當衣服表面</label>
+        </div>
+        <div class="field">
+          <span class="lbl">印在哪裡</span>
+          <div class="seg" id="pos"></div>
+        </div>
+        <details id="table-box">
+          <summary>尺寸表與分組</summary>
+          <div class="in">
+            <p class="hint" style="margin-bottom:8px">內建數字只是一般 T 恤的參考範例，請換成你實際進貨的衣服尺寸（平量，公分）。同一組的尺碼共用一套網版。</p>
+            <div class="scroll-x"><table class="grid" id="table"></table></div>
+            <div class="row" style="margin-top:8px">
+              <label class="btn small" for="file-csv">上傳 CSV</label><input type="file" id="file-csv" accept=".csv,text/csv" hidden>
+              <button class="btn small" id="btn-table-reset" type="button">還原範例數字</button>
+            </div>
+            <p class="hint" style="margin-top:6px">CSV 欄位：尺碼、胸寬、衣長、肩寬、袖長。</p>
+          </div>
+        </details>
+      </section>
+
+      <section class="step" id="step-place" hidden>
+        <h2>位置與尺寸</h2>
+        <p class="lead">直接拖圖案調位置，拖右下角調大小，或在下面輸入數字。</p>
+        <div id="place-notes"></div>
+        <svg class="place" id="place-svg" viewBox="0 0 100 100" role="img" aria-label="圖案在衣服上的位置"></svg>
+        <div class="field" style="margin-top:12px">
+          <div class="row">
+            <label class="hint" for="w-cm">圖寬</label><input type="number" id="w-cm" min="2" max="60" step="0.1"><span class="hint">公分</span>
+            <span class="hint" id="h-cm"></span>
+          </div>
+          <div class="row" style="margin-top:8px"><input type="range" id="w-range" min="20" max="400" step="1" aria-label="圖寬"></div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn small" id="btn-w-rec" type="button">用建議寬度</button>
+            <button class="btn small" id="btn-w-max" type="button">用熱床能印的最大寬度</button>
+            <button class="btn small" id="btn-pos-reset" type="button">位置歸位</button>
+          </div>
+        </div>
+        <div class="field">
+          <div class="row">
+            <label class="hint" for="top-cm">上緣離領口</label><input type="number" id="top-cm" step="0.1"><span class="hint">公分</span>
+            <label class="hint" for="off-cm">離中線</label><input type="number" id="off-cm" step="0.1"><span class="hint">公分</span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="bed">3D 列印機熱床</label>
+          <div class="row"><select id="bed"></select><span class="hint" id="bed-hint"></span></div>
+        </div>
+        <div class="field">
+          <span class="lbl">各組的圖寬（同組共用一套網版）</span>
+          <table class="sum" id="group-table"></table>
+        </div>
+      </section>
+
+      <section class="step" id="step-colors" hidden>
+        <h2>分色</h2>
+        <p class="lead">一個顏色一片網版。顏色越少，版越少、對位越容易。</p>
+        <div class="field">
+          <span class="lbl">明暗表現</span>
+          <div class="seg" id="tone-mode"><button type="button" data-v="flat">色塊</button><button type="button" data-v="line">線條</button><button type="button" data-v="dot">網點</button></div>
+          <p class="hint" id="tone-hint" style="margin-top:6px"></p>
+          <div class="tone" id="tone-opts" hidden>
+            <div class="row" id="tone-style-row"><span class="k">線型</span><div class="seg" id="tone-style"><button type="button" data-v="straight">直線</button><button type="button" data-v="wave">波浪</button><button type="button" data-v="ring">同心圓</button></div></div>
+            <div class="row"><label class="k" for="tone-pitch" id="tone-pitch-lbl">線距</label><input type="range" id="tone-pitch" min="2.5" max="8" step="0.5" value="3.5"><output class="v" id="tone-pitch-v" for="tone-pitch"></output></div>
+            <div class="row"><label class="k" for="tone-angle">角度</label><input type="range" id="tone-angle" min="0" max="175" step="5" value="45"><output class="v" id="tone-angle-v" for="tone-angle"></output></div>
+            <div class="row"><label class="k" for="tone-lo" title="比這個淺的地方不印，留布色">亮部留白</label><input type="range" id="tone-lo" min="0" max="45" step="1" value="10"><output class="v" id="tone-lo-v" for="tone-lo"></output></div>
+            <div class="row"><label class="k" for="tone-hi" title="比這個深的地方整塊印滿">暗部印滿</label><input type="range" id="tone-hi" min="55" max="100" step="1" value="85"><output class="v" id="tone-hi-v" for="tone-hi"></output></div>
+            <label class="check" id="tone-dash-row"><input type="checkbox" id="tone-dash" checked>亮部的線斷成虛線和圓點（層次比較多）</label>
+            <label class="check"><input type="checkbox" id="tone-invert">反相：原圖亮的地方印油墨（淺色油墨印深色布）</label>
+          </div>
+          <div id="tone-notes" style="margin-top:10px"></div>
+        </div>
+        <div class="field">
+          <span class="lbl">最多分成幾色</span>
+          <div class="seg" id="k"></div>
+        </div>
+        <div class="colors field" id="colors"></div>
+        <div class="field">
+          <span class="lbl">白底版（深色布要先印一層白，顏色才顯得出來）</span>
+          <div class="seg" id="base"><button type="button" data-v="auto">自動</button><button type="button" data-v="on">要</button><button type="button" data-v="off">不要</button></div>
+          <p class="hint" id="base-hint" style="margin-top:6px"></p>
+        </div>
+        <div class="field">
+          <span class="lbl">印刷順序</span>
+          <div class="order" id="order"></div>
+        </div>
+      </section>
+
+      <section class="step" id="step-check" hidden>
+        <h2>可印性檢查</h2>
+        <p class="lead">3D 列印的模板有最小尺寸：開口至少 1 公釐寬，擋墨的塑膠線至少 0.8 公釐寬。</p>
+        <div id="check-notes"></div>
+        <label class="check field"><input type="checkbox" id="fix" checked>自動把太細的線加粗到印得出來</label>
+        <canvas class="maskview" id="mask" width="760" height="760" aria-label="目前選取的網版，標出太細的地方"></canvas>
+        <div class="legend">
+          <span><i style="background:#2f7c7a"></i>模板塑膠</span>
+          <span><i style="background:#fff;border:1px solid #aaa"></i>開口（會印出油墨）</span>
+          <span><i style="background:#e5392f"></i>原本太細的開口</span>
+          <span><i style="background:#f0a000"></i>原本太窄的擋墨線</span>
+        </div>
+        <p class="hint">下方的網版列表可以切換要看哪一片。「網版」頁籤能看立體的樣子。</p>
+      </section>
+
+      <section class="step" id="step-out" hidden>
+        <h2>輸出</h2>
+        <p class="lead">每個顏色一個 STL 檔，加上一份規格單，包成一個 ZIP。</p>
+        <div id="out-notes"></div>
+        <table class="sum" id="out-table"></table>
+        <div class="row field">
+          <button class="btn primary" id="btn-export2" type="button">下載全部（ZIP）</button>
+          <button class="btn" id="btn-one" type="button">只下載目前這片 STL</button>
+        </div>
+        <h3 style="font-size:15px;margin-bottom:6px">列印與製版步驟</h3>
+        <ol class="howto">
+          <li>切片：層高 0.2 公釐，第一層也用 0.2 公釐，模板平放、開口朝上，不需要支撐。</li>
+          <li>在第 1 層印完後暫停（高度 0.2 公釐）。把網布繃平蓋在整個模板上，四邊用耐熱膠帶貼在熱床上。</li>
+          <li>繼續列印。第 2 層會壓在網布上，把網布夾在兩層塑膠之間；之後印出邊框。</li>
+          <li>印完冷卻後取下，沿邊框外緣修掉多餘的網布。</li>
+          <li>每一片版的外框大小和圖案位置都相同，換版時靠同一組定位點就能對準。</li>
+        </ol>
+        <div class="note warn">這套做法還沒有在實機上驗證過。請先印一片小的模板、印一件衣服試試，再決定正式的尺寸與設定。</div>
+      </section>
+
+    </div>
+    <div class="foot">
+      <button class="btn" id="btn-prev" type="button">上一步</button>
+      <button class="btn primary" id="btn-next" type="button">下一步</button>
+    </div>
+  </aside>
+</main>
+<div class="toast" id="toast" role="status" hidden></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
